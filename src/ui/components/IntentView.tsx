@@ -1,5 +1,6 @@
 import { dedupeIntents } from "../../shared/review";
 import type { IntentRecord } from "../../shared/types";
+import { Markdown } from "./Markdown";
 
 function time(ts: string) {
   const d = new Date(ts);
@@ -27,13 +28,17 @@ export function IntentView({ intents }: { intents: IntentRecord[] }) {
               {time(it.timestamp)} · {it.tool}
               {it.count > 1 && ` ×${it.count}`}
             </div>
-            {latest && <div className="said">{latest}</div>}
+            {latest && (
+              <div className="said">
+                <Markdown text={latest} />
+              </div>
+            )}
             {earlier.length > 0 && (
               <details>
                 <summary>それ以前の発言 {earlier.length} 件</summary>
                 {[...earlier].reverse().map((t, j) => (
                   <div key={j} className="said earlier">
-                    {t}
+                    <Markdown text={t} />
                   </div>
                 ))}
               </details>

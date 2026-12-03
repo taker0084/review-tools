@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AskMode } from "../../shared/types";
 import type { AskTurn } from "../hooks";
+import { Markdown } from "./Markdown";
 
 interface Props {
   turns: AskTurn[];
@@ -45,7 +46,7 @@ export function AskPanel({ turns, selectionLabel, canResume, onAsk, onCancel, on
             <span className="dim"> · {MODE_LABEL[t.mode]}</span>
           </div>
           <div className="a">
-            {t.answer}
+            <Markdown text={t.answer} />
             {t.status === "streaming" && (
               <span className="dim">
                 {t.tools.length > 0 && ` （${t.tools.at(-1)} を実行中）`} ▍
