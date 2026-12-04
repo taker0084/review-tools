@@ -43,7 +43,7 @@ The app is a small open-source Bun server with a React UI (MIT license). Fetch t
 ```sh
 APP="${TMPDIR:-/tmp}/claude-change-review/{{VERSION}}"
 if [ ! -d "$APP/.git" ]; then
-  git clone --quiet --depth 1 --branch {{VERSION}} https://github.com/taker0084/review-tools.git "$APP"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch {{VERSION}} https://github.com/taker0084/review-tools.git "$APP"
 fi
 git -C "$APP" rev-parse HEAD   # must print {{COMMIT}}
 ```
