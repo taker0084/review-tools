@@ -126,8 +126,9 @@ bun src/cli.ts --repo . --summary
 ## 開発
 
 ```sh
-bun test     # テスト
-bun check    # 型チェック
+bun test                # テスト
+bun check               # 型チェック
+bun run build:skill     # 配布用のスキル一式を dist/skill/ に組み立てる（skill/SKILL.md + app/ にソース）
 ```
 
 UI とロジックは HTTP API だけでつながり、UI は `shared/` 以外のサーバー側コードを読み込まない。

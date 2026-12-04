@@ -26,5 +26,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // dist/skill/ には src/ のコピーが入る（bun run build:skill）
+  "exclude": ["dist", "node_modules"]
 }

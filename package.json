@@ -6,7 +6,8 @@
   "scripts": {
     "serve": "bun src/server.ts",
     "report": "bun src/cli.ts",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "build:skill": "bun scripts/build-skill.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
