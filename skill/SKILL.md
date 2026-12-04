@@ -16,7 +16,7 @@ A local review screen for changes written by Claude Code. For each changed funct
 
 Supported languages for function detection: TypeScript, JavaScript, Go, Python, Rust. Other files are shown as whole-file changes.
 
-The app is bundled in this skill under `app/` (a Bun server with a React UI). The default action is to **open the review screen**. Only summarize in chat when the user asks for that, or when the screen cannot be opened (see "Summary in chat").
+The default action is to **open the review screen**. Only summarize in chat when the user asks for that, or when the screen cannot be opened (see "Summary in chat").
 
 ## 1. Check the requirements
 
@@ -38,18 +38,29 @@ By default the screen shows uncommitted changes (including untracked files) agai
 
 ## 2. Set up the app
 
-Pick the app folder:
-
-- If this skill's files are on disk (for example in a skills folder) and `app/package.json` exists there, use that `app/` folder.
-- Otherwise create a fresh folder, for example `${TMPDIR:-/tmp}/claude-change-review-1.0/`, and write every file under this skill's `app/` into it **exactly as shipped**, keeping the relative paths. Do not retype, shorten or change any file.
-
-Then install the dependencies once (skip if `node_modules/` already exists):
+The app is a small open-source Bun server with a React UI (MIT license). Fetch the pinned release into a cache folder, once:
 
 ```sh
-cd <app folder> && bun install --frozen-lockfile --production
+APP="${TMPDIR:-/tmp}/claude-change-review/{{VERSION}}"
+if [ ! -d "$APP/.git" ]; then
+  git clone --quiet --depth 1 --branch {{VERSION}} https://github.com/taker0084/review-tools.git "$APP"
+fi
+git -C "$APP" rev-parse HEAD   # must print {{COMMIT}}
+```
+
+Use the full path of `$APP` in later commands if your shell does not keep variables between commands.
+
+If the commit printed is not `{{COMMIT}}`, delete the folder, tell the user the download did not match the pinned release, and stop. Do not run the code.
+
+Then install the dependencies (skip if `$APP/node_modules/` already exists):
+
+```sh
+cd "$APP" && bun install --frozen-lockfile --production
 ```
 
 This downloads the npm packages listed in `package.json`, including the tree-sitter grammars. A note like "Blocked N postinstalls" is expected and harmless: those scripts build native tree-sitter bindings, and the app uses the bundled WebAssembly grammars instead. Do not run them.
+
+Do not copy the app into the user's project or skill folders.
 
 ## 3. Open the review screen
 
@@ -58,7 +69,7 @@ Choose the language: pass `--lang ja` when the user is writing in Japanese, othe
 Start the server **in the background** (it keeps running while the user reviews):
 
 ```sh
-bun <app folder>/src/server.ts --repo <repository> --lang <en|ja> [--base <ref>]
+bun "$APP/src/server.ts" --repo <repository> --lang <en|ja> [--base <ref>]
 ```
 
 - If the environment variable `CMUX_WORKSPACE_ID` is set, add `--cmux` to open the screen in a pane next to the terminal.
@@ -78,14 +89,14 @@ The screen refreshes every 4 seconds, so it can stay open while Claude keeps wor
 
 ## 4. When the user is done
 
-Stop the server process you started. If you created the app folder in step 2, offer to delete it. The interpretation cache stays in `<repository>/.git/review-tools/` (never committed); it can be deleted at any time.
+Stop the server process you started. The app stays in `$APP` so the next review starts quickly; offer to delete it if the user does not plan to use it again. The interpretation cache stays in `<repository>/.git/review-tools/` (never committed); it can be deleted at any time.
 
 ## Summary in chat
 
 Only when the user asks for a summary instead of the screen, or the screen cannot be opened:
 
 ```sh
-bun <app folder>/src/cli.ts --repo <repository> [--base <ref>]
+bun "$APP/src/cli.ts" --repo <repository> [--base <ref>]
 ```
 
 This prints JSON: `functions[]` with `file`, `name`, `status`, `line`, `diff`, and `intents[]` (each with `prompt`, `assistantText` (oldest first; the last one was said right before the edit), `timestamp`, `sessionId`). Summarize per function, in the user's language:
@@ -101,7 +112,8 @@ Keep it short and group functions by file. Add `--summary` instead for a one-lin
 - **Reads** the repository's git diff and files, and Claude Code session logs in `~/.claude/projects/` for this repository (last 7 days by default; change with `--since <days>`).
 - **Writes** only the interpretation cache in `<repository>/.git/review-tools/`. It never edits the repository's files.
 - **Runs** `claude -p` for interpretations (model `haiku`) and questions, with only the Read, Grep and Glob tools allowed. This uses the user's own Claude Code login and usage. User settings, hooks, plugins and MCP servers are not loaded for these calls.
-- **Network**: the server listens on `127.0.0.1` only and accepts requests from the same origin. `bun install` downloads packages from the npm registry.
+- **Network**: setup clones the pinned release from `github.com` and `bun install` downloads packages from the npm registry (`registry.npmjs.org`). The server itself listens on `127.0.0.1` only and accepts requests from the same origin.
+- **Disk**: the app and its dependencies are kept in `$APP` (a temporary folder).
 - **Optional**: `o` / "Open in Zed" runs the `zed` command.
 
 ## Limitations
