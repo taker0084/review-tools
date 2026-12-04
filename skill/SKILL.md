@@ -48,6 +48,8 @@ fi
 git -C "$APP" rev-parse HEAD   # must print {{COMMIT}}
 ```
 
+A warning that the tag "is not a commit" is harmless (it is an annotated tag); the `rev-parse` check is what matters.
+
 Use the full path of `$APP` in later commands if your shell does not keep variables between commands.
 
 If the commit printed is not `{{COMMIT}}`, delete the folder, tell the user the download did not match the pinned release, and stop. Do not run the code.
