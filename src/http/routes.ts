@@ -1,20 +1,23 @@
 // HTTP API。ロジックは依存として受け取り、ここでは入力の検証と応答の組み立てだけを行う。
 
 import { resolve, sep } from "node:path";
-import type { ApiReport, AskEvent, AskMode, FunctionChange, Report } from "../shared/types";
+import { isLang, type Lang } from "../shared/i18n";
+import type { ApiConfig, ApiReport, AskEvent, AskMode, FunctionChange, Report } from "../shared/types";
 
 export interface ApiDeps {
   /** 対象リポジトリの絶対パス */
   root: string;
+  /** 依頼に lang がない（不正な）ときに使う言語。画面は依頼ごとに常に lang を送る */
+  lang: Lang;
   analyze: () => Promise<Report>;
   interpreter: {
-    get(f: FunctionChange): Promise<string | null>;
-    interpret(f: FunctionChange): Promise<string>;
+    get(f: FunctionChange, lang: Lang): Promise<string | null>;
+    interpret(f: FunctionChange, lang: Lang): Promise<string>;
   };
   openInEditor: (absPath: string, line?: number) => void;
   /** 質問への回答を少しずつ返す（失敗は例外） */
   ask: (
-    input: { fn: FunctionChange; selection: string; question: string; mode: AskMode },
+    input: { fn: FunctionChange; selection: string; question: string; mode: AskMode; lang: Lang },
     signal: AbortSignal,
   ) => AsyncIterable<{ type: "text"; text: string } | { type: "tool"; name: string }>;
 }
@@ -45,18 +48,27 @@ async function jsonBody(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export function createRoutes(deps: ApiDeps) {
+  /** 依頼に付いてきた言語。なければ（不正なら）初期値 */
+  const langOf = (v: unknown): Lang => (isLang(v) ? v : deps.lang);
+
   /** 直近に返したレポート。解釈の依頼はここから関数を引く（クライアントの送る差分は信用しない） */
   let latest: Report | null = null;
 
   return {
+    "/api/config": {
+      GET: () => Response.json({ lang: deps.lang } satisfies ApiConfig),
+    },
+
     "/api/report": {
-      GET: async () => {
+      GET: async (req: Request) => {
+        const lang = langOf(new URL(req.url).searchParams.get("lang"));
         try {
           latest = await deps.analyze();
           const body: ApiReport = {
             ...latest,
+            lang,
             functions: await Promise.all(
-              latest.functions.map(async (f) => ({ ...f, interpretation: await deps.interpreter.get(f) })),
+              latest.functions.map(async (f) => ({ ...f, interpretation: await deps.interpreter.get(f, lang) })),
             ),
           };
           return Response.json(body);
@@ -85,7 +97,7 @@ export function createRoutes(deps: ApiDeps) {
         const f = latest?.functions.find((x) => x.file === body?.file && x.name === body?.name);
         if (!f) return Response.json({ error: "not found (report is stale?)" }, { status: 404 });
         try {
-          return Response.json({ text: await deps.interpreter.interpret(f) });
+          return Response.json({ text: await deps.interpreter.interpret(f, langOf(body?.lang)) });
         } catch (e) {
           return Response.json({ error: String(e) }, { status: 502 });
         }
@@ -114,7 +126,7 @@ export function createRoutes(deps: ApiDeps) {
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             try {
-              for await (const ev of deps.ask({ fn, selection, question, mode }, abort.signal)) controller.enqueue(line(ev));
+              for await (const ev of deps.ask({ fn, selection, question, mode, lang: langOf(body?.lang) }, abort.signal)) controller.enqueue(line(ev));
               controller.enqueue(line({ type: "done" }));
             } catch (e) {
               if (!abort.signal.aborted) controller.enqueue(line({ type: "error", error: e instanceof Error ? e.message : String(e) }));

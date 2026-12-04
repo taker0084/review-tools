@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AskMode } from "../../shared/types";
 import type { AskTurn } from "../hooks";
+import { useMessages } from "../i18n";
 import { Markdown } from "./Markdown";
 
 interface Props {
@@ -16,9 +17,9 @@ interface Props {
   focusSignal: number;
 }
 
-const MODE_LABEL: Record<AskMode, string> = { session: "当時の文脈で", fresh: "差分だけで" };
-
 export function AskPanel({ turns, selectionLabel, canResume, onAsk, onCancel, onClearSelection, focusSignal }: Props) {
+  const m = useMessages();
+  const modeLabel: Record<AskMode, string> = { session: m.modeSession, fresh: m.modeFresh };
   const [question, setQuestion] = useState("");
   const [mode, setMode] = useState<AskMode>(canResume ? "session" : "fresh");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -37,25 +38,25 @@ export function AskPanel({ turns, selectionLabel, canResume, onAsk, onCancel, on
 
   return (
     <section className="ask">
-      <div className="label">Claude に聞く</div>
+      <div className="label">{m.askLabel}</div>
       {turns.map((t) => (
         <div key={t.id} className="turn">
           <div className="q">
             {t.label && <span className="where">{t.label}</span>}
             {t.question}
-            <span className="dim"> · {MODE_LABEL[t.mode]}</span>
+            <span className="dim"> · {modeLabel[t.mode]}</span>
           </div>
           <div className="a">
             <Markdown text={t.answer} />
             {t.status === "streaming" && (
               <span className="dim">
-                {t.tools.length > 0 && ` （${t.tools.at(-1)} を実行中）`} ▍
+                {t.tools.length > 0 && m.runningTool(t.tools.at(-1)!)} ▍
                 <button className="link" onClick={() => onCancel(t.id)}>
-                  中止
+                  {m.stop}
                 </button>
               </span>
             )}
-            {t.status === "cancelled" && <span className="dim">（中止しました）</span>}
+            {t.status === "cancelled" && <span className="dim">{m.stopped}</span>}
             {t.status === "error" && <div className="error">{t.error}</div>}
           </div>
         </div>
@@ -64,19 +65,19 @@ export function AskPanel({ turns, selectionLabel, canResume, onAsk, onCancel, on
       <div className="target">
         {selectionLabel ? (
           <>
-            選んだ行: <strong>{selectionLabel}</strong>
+            {m.selectedLines} <strong>{selectionLabel}</strong>
             <button className="link" onClick={onClearSelection}>
-              解除
+              {m.clearSelection}
             </button>
           </>
         ) : (
-          <span className="dim">差分の行をクリック（Shift+クリックで範囲）すると、その行について聞けます</span>
+          <span className="dim">{m.selectHint}</span>
         )}
       </div>
       <textarea
         ref={input}
         value={question}
-        placeholder="例: なぜここで early return している？"
+        placeholder={m.questionPlaceholder}
         rows={2}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => {
@@ -89,15 +90,15 @@ export function AskPanel({ turns, selectionLabel, canResume, onAsk, onCancel, on
         }}
       />
       <div className="controls">
-        {(["session", "fresh"] as const).map((m) => (
-          <label key={m} className={m === "session" && !canResume ? "disabled" : ""}>
-            <input type="radio" checked={mode === m} disabled={m === "session" && !canResume} onChange={() => setMode(m)} />
-            {MODE_LABEL[m]}
+        {(["session", "fresh"] as const).map((mode_) => (
+          <label key={mode_} className={mode_ === "session" && !canResume ? "disabled" : ""}>
+            <input type="radio" checked={mode === mode_} disabled={mode_ === "session" && !canResume} onChange={() => setMode(mode_)} />
+            {modeLabel[mode_]}
           </label>
         ))}
         <span className="spacer" />
         <button onClick={submit} disabled={!question.trim()}>
-          送信
+          {m.send}
         </button>
       </div>
     </section>

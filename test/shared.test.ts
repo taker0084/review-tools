@@ -53,11 +53,13 @@ describe("行の選択", () => {
   test("選んだ行を diff 形式にし、行番号の範囲を示す", () => {
     const rows = parseDiff(["@@ -10 +20 @@", " a", "-b", "+B", " c"].join("\n"));
     // 行番号は新ファイル側で示す（削除行の旧番号と混ぜない）
-    expect(selectionText(rows, { anchor: 1, head: 3 })).toEqual({ text: "-b\n+B\n c", label: "21〜22 行目" });
-    expect(selectionText(rows, { anchor: 2, head: 2 })).toEqual({ text: "+B", label: "21 行目" });
+    expect(selectionText(rows, { anchor: 1, head: 3 }, "ja")).toEqual({ text: "-b\n+B\n c", label: "21〜22 行目" });
+    expect(selectionText(rows, { anchor: 2, head: 2 }, "ja")).toEqual({ text: "+B", label: "21 行目" });
     // 削除行だけなら旧ファイル側
-    expect(selectionText(rows, { anchor: 1, head: 1 })).toEqual({ text: "-b", label: "旧 11 行目" });
-    expect(selectionText(rows, null)).toEqual({ text: "", label: "" });
+    expect(selectionText(rows, { anchor: 1, head: 1 }, "ja")).toEqual({ text: "-b", label: "旧 11 行目" });
+    expect(selectionText(rows, null, "ja")).toEqual({ text: "", label: "" });
+    expect(selectionText(rows, { anchor: 1, head: 3 }, "en").label).toBe("Lines 21–22");
+    expect(selectionText(rows, { anchor: 1, head: 1 }, "en").label).toBe("old line 11");
   });
 });
 

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { fingerprint, keyOf } from "../../shared/review";
 import type { ApiFunction } from "../../shared/types";
+import { useMessages } from "../i18n";
 import { StatusBadge } from "./StatusBadge";
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function FunctionList({ functions, selected, reviewed, onSelect }: Props) {
+  const m = useMessages();
   const byFile = new Map<string, ApiFunction[]>();
   for (const f of functions) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f]);
 
@@ -37,7 +39,7 @@ export function FunctionList({ functions, selected, reviewed, onSelect }: Props)
                 <StatusBadge status={f.status} />
                 <span className="name">{f.name}</span>
                 {f.intents.length === 0 && (
-                  <span className="nointent" title="意図不明">
+                  <span className="nointent" title={m.noIntent}>
                     ?
                   </span>
                 )}

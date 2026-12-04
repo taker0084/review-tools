@@ -10,19 +10,24 @@ import { IntentView } from "./components/IntentView";
 import { InterpretationView } from "./components/InterpretationView";
 import { StatusBadge } from "./components/StatusBadge";
 import { useAsk, useInterpretations, useReport, useReviewed, useShortcuts } from "./hooks";
+import { useLang, useMessages, useSetLang } from "./i18n";
+import { LANGS, LOCALE } from "../shared/i18n";
 
 /** 解釈を自動で作るのは名前のある関数だけ（ファイル全体・トップレベルはボタンで） */
 const autoInterpret = (f: ApiFunction) => f.name !== WHOLE_FILE && f.name !== TOP_LEVEL;
 
 export function App() {
-  const { report, error, updatedAt, reload } = useReport();
-  const { stateOf, request } = useInterpretations();
+  const lang = useLang();
+  const setLang = useSetLang();
+  const m = useMessages();
+  const { report, error, updatedAt, reload } = useReport(lang);
+  const { stateOf, request } = useInterpretations(lang);
   const { reviewed, toggle } = useReviewed(report?.root);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hideReviewed, setHideReviewed] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [focusAsk, setFocusAsk] = useState(0);
-  const { ask, cancel, turnsOf } = useAsk();
+  const { ask, cancel, turnsOf } = useAsk(lang);
 
   const all = report?.functions ?? [];
   const isDone = (f: ApiFunction) => reviewed.has(fingerprint(f));
@@ -33,7 +38,7 @@ export function App() {
   // 差分の行（選択の範囲計算は折りたたむ前の行で行う）
   const rows = useMemo(() => (selected ? parseDiff(selected.diff) : []), [selected?.diff]);
   const folded = useMemo(() => fold(rows), [rows]);
-  const picked = selectionText(rows, selection);
+  const picked = selectionText(rows, selection, lang);
   // 別の関数に移ったら行の選択は解除する
   useEffect(() => setSelection(null), [selected && keyOf(selected)]);
 
@@ -55,7 +60,7 @@ export function App() {
   });
 
   // 選択した関数の解釈がまだなければ自動で作る
-  const selectedState = selected ? stateOf(selected) : null;
+  const selectedState = selected ? stateOf(selected, report?.lang) : null;
   useEffect(() => {
     if (selected && autoInterpret(selected) && selectedState === null) request(selected);
   }, [selected, selectedState, request]);
@@ -66,25 +71,32 @@ export function App() {
         <strong>{report ? report.root.split("/").pop() : "review-tools"}</strong>
         {report && <span className="dim">vs {report.base}</span>}
         <span className="progress">
-          確認済み {doneCount} / {all.length}
+          {m.reviewedCount(doneCount, all.length)}
         </span>
         <label className="dim">
           <input type="checkbox" checked={hideReviewed} onChange={(e) => setHideReviewed(e.target.checked)} />
-          確認済みを隠す
+          {m.hideReviewed}
         </label>
         <span className="spacer" />
         {error ? (
           <span className="error">{error}</span>
         ) : (
-          updatedAt && <span className="dim">更新 {updatedAt.toLocaleTimeString("ja-JP")}</span>
+          updatedAt && <span className="dim">{m.updatedAt(updatedAt.toLocaleTimeString(LOCALE[lang]))}</span>
         )}
-        <span className="dim keys">j/k 移動 · n 次の未確認 · x 確認済み · o Zedで開く · a 質問 · r 再読込</span>
+        <span className="dim keys">{m.keysHelp}</span>
+        <span className="lang" role="group" aria-label="Language">
+          {LANGS.map((l) => (
+            <button key={l} className={l === lang ? "on" : ""} aria-pressed={l === lang} onClick={() => setLang(l)}>
+              {l.toUpperCase()}
+            </button>
+          ))}
+        </span>
       </header>
 
       <nav>
-        {!report && !error && <div className="empty">読み込み中…</div>}
+        {!report && !error && <div className="empty">{m.loading}</div>}
         {report && visible.length === 0 && (
-          <div className="empty">{all.length ? "すべて確認済みです" : "差分はありません"}</div>
+          <div className="empty">{all.length ? m.allReviewed : m.noChanges}</div>
         )}
         <FunctionList functions={visible} selected={selected} reviewed={reviewed} onSelect={(f) => setSelectedKey(keyOf(f))} />
       </nav>
@@ -99,9 +111,9 @@ export function App() {
                 {selected.file}:{selected.line}
               </span>
               <span className="spacer" />
-              <button onClick={() => open(selected)}>Zedで開く</button>
+              <button onClick={() => open(selected)}>{m.openInZed}</button>
               <button className={isDone(selected) ? "on" : ""} onClick={() => toggle(fingerprint(selected))}>
-                {isDone(selected) ? "✓ 確認済み" : "確認済みにする"}
+                {isDone(selected) ? m.reviewed : m.markReviewed}
               </button>
             </div>
             <DiffView rows={folded} selection={selection} onLineClick={(idx, shift) => setSelection((s) => updateSelection(s, idx, shift))} />

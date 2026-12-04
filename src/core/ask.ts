@@ -3,8 +3,10 @@
 // "fresh":   差分と周りのコードだけを渡して新しく聞く（軽い。意図不明の変更でも使える）
 
 import { join } from "node:path";
+import type { Lang } from "../shared/i18n";
 import type { AskMode, FunctionChange } from "../shared/types";
 import type { StreamOptions } from "./claude";
+import { ASK, clipLines } from "./prompts";
 
 export interface AskInput {
   fn: FunctionChange;
@@ -24,38 +26,26 @@ export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 
 const MAX_DIFF_LINES = 300;
 
-function clipDiff(diff: string): string {
-  const lines = diff.split("\n");
-  return lines.length > MAX_DIFF_LINES
-    ? [...lines.slice(0, MAX_DIFF_LINES), `…（残り ${lines.length - MAX_DIFF_LINES} 行省略）`].join("\n")
-    : diff;
-}
-
 /** 再開できるセッション（最も新しい編集のもの）。なければ null */
 export function resumableSession(fn: FunctionChange): { sessionId: string; cwd: string | null } | null {
   const it = [...fn.intents].reverse().find((i) => i.sessionId);
   return it ? { sessionId: it.sessionId, cwd: it.cwd } : null;
 }
 
-export function planAsk(input: AskInput, root: string): AskPlan {
+export function planAsk(input: AskInput, root: string, lang: Lang): AskPlan {
   const { fn, selection, question, mode } = input;
-  const target = `${join(root, fn.file)} の \`${fn.name}\``;
+  const P = ASK[lang];
+  const clipDiff = (diff: string) => clipLines(diff, MAX_DIFF_LINES, lang);
+  const target = P.target(join(root, fn.file), fn.name);
   const focus = selection.trim()
-    ? `該当箇所:\n\`\`\`diff\n${clipDiff(selection)}\n\`\`\``
-    : `この関数の差分:\n\`\`\`diff\n${clipDiff(fn.diff)}\n\`\`\``;
+    ? `${P.selected}:\n\`\`\`diff\n${clipDiff(selection)}\n\`\`\``
+    : `${P.functionDiff}:\n\`\`\`diff\n${clipDiff(fn.diff)}\n\`\`\``;
 
   if (mode === "session") {
     const session = resumableSession(fn);
-    if (!session) throw new Error("この変更を書いたセッションが見つかりません（fresh で聞いてください）");
+    if (!session) throw new Error(P.noSession);
     return {
-      prompt: `（これはコードレビューツールからの質問です。このセッションであなたが行った変更について、レビューしている人が質問しています。ファイルは編集せず、回答だけしてください。）
-
-対象: ${target}
-${focus}
-
-質問: ${question}
-
-日本語で、簡潔に答えてください。`,
+      prompt: P.session(target, focus, question),
       opts: { cwd: session.cwd ?? root, tools: READ_ONLY_TOOLS, resume: session.sessionId },
     };
   }
@@ -63,28 +53,22 @@ ${focus}
   const latest = fn.intents.at(-1);
   const context = latest
     ? [
-        latest.prompt ? `元になった指示: ${latest.prompt}` : null,
-        latest.assistantText.at(-1) ? `編集の直前の Claude の発言: ${latest.assistantText.at(-1)}` : null,
+        latest.prompt ? `${P.originalPrompt}: ${latest.prompt}` : null,
+        latest.assistantText.at(-1) ? `${P.lastSaid}: ${latest.assistantText.at(-1)}` : null,
       ]
         .filter(Boolean)
         .join("\n")
-    : "（この変更を書いたときの記録はありません）";
+    : P.noHistory;
 
   return {
-    prompt: `あなたはコードレビューの補助です。レビューしている人が、次の変更について質問しています。必要なら作業ディレクトリ内のファイルを読んで構いませんが、編集はしないでください。
-
-対象: ${target}（状態: ${fn.status}）
-この関数の差分:
-\`\`\`diff
-${clipDiff(fn.diff)}
-\`\`\`
-${selection.trim() ? `\n特に聞きたい箇所:\n\`\`\`diff\n${clipDiff(selection)}\n\`\`\`\n` : ""}
-変更を書いたときの記録:
-${context}
-
-質問: ${question}
-
-日本語で、簡潔に答えてください。`,
+    prompt: P.fresh({
+      target,
+      status: fn.status,
+      diff: clipDiff(fn.diff),
+      selection: selection.trim() ? clipDiff(selection) : "",
+      context,
+      question,
+    }),
     opts: { cwd: root, tools: READ_ONLY_TOOLS },
   };
 }

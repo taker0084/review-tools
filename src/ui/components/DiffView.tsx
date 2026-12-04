@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { isSelected, type LineRow, type Row, type Selection } from "../../shared/diffView";
+import { useMessages } from "../i18n";
 
 interface Props {
   /** parseDiff → fold 済みの行 */
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function DiffView({ rows, selection, onLineClick }: Props) {
+  const m = useMessages();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   useEffect(() => setExpanded(new Set()), [rows]);
 
@@ -44,7 +46,7 @@ export function DiffView({ rows, selection, onLineClick }: Props) {
             if (expanded.has(r.id)) return r.hidden.map(line);
             return (
               <tr key={`f${r.id}`} className="fold" onClick={() => setExpanded((s) => new Set(s).add(r.id))}>
-                <td colSpan={4}>⋯ 変更のない {r.hidden.length} 行</td>
+                <td colSpan={4}>{m.unchangedLines(r.hidden.length)}</td>
               </tr>
             );
           }

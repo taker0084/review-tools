@@ -10,25 +10,32 @@ const report: Report = { root: ROOT, base: "HEAD", generatedAt: "t", functions: 
 
 let opened: [string, number | undefined][] = [];
 let interpretCalls = 0;
-let askCalls: { name: string; selection: string; question: string; mode: string }[] = [];
+let interpretLangs: string[] = [];
+let getLangs: string[] = [];
+let askCalls: { name: string; selection: string; question: string; mode: string; lang: string }[] = [];
 let aborted = false;
 let server: ReturnType<typeof Bun.serve>;
 let url: string;
 
 const deps: ApiDeps = {
   root: ROOT,
+  lang: "ja",
   analyze: async () => report,
   interpreter: {
-    get: async () => null,
-    interpret: async (f) => {
+    get: async (_f, lang) => {
+      getLangs.push(lang);
+      return null;
+    },
+    interpret: async (f, lang) => {
       interpretCalls++;
+      interpretLangs.push(lang);
       if (f.name === "boom") throw new Error("claude failed");
       return `解釈 of ${f.name}`;
     },
   },
   openInEditor: (abs, line) => opened.push([abs, line]),
-  ask: async function* ({ fn, selection, question, mode }, signal) {
-    askCalls.push({ name: fn.name, selection, question, mode });
+  ask: async function* ({ fn, selection, question, mode, lang }, signal) {
+    askCalls.push({ name: fn.name, selection, question, mode, lang });
     yield { type: "tool", name: "Read" };
     yield { type: "text", text: "答え" };
     if (question === "boom") throw new Error("claude failed");
@@ -49,6 +56,34 @@ afterAll(() => server.stop(true));
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(url + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+test("/api/config は表示言語の初期値を返す", async () => {
+  const res = await fetch(`${url}/api/config`);
+  expect(await res.json()).toEqual({ lang: "ja" });
+});
+
+describe("言語の切り替え", () => {
+  test("report: ?lang の言語の解釈を添え、その言語を応答に書く。不正・省略なら初期値", async () => {
+    getLangs = [];
+    expect((await (await fetch(`${url}/api/report?lang=en`)).json()).lang).toBe("en");
+    expect(getLangs.length).toBeGreaterThan(0);
+    expect(getLangs.every((l) => l === "en")).toBe(true);
+    expect((await (await fetch(`${url}/api/report?lang=fr`)).json()).lang).toBe("ja");
+    expect((await (await fetch(`${url}/api/report`)).json()).lang).toBe("ja");
+  });
+
+  test("interpret / ask: 本文の lang を使い、不正なら初期値", async () => {
+    await fetch(`${url}/api/report`);
+    interpretLangs = [];
+    await post("/api/interpret", { file: "a.ts", name: "f", lang: "en" });
+    await post("/api/interpret", { file: "a.ts", name: "f", lang: "xx" });
+    expect(interpretLangs).toEqual(["en", "ja"]);
+
+    askCalls = [];
+    await (await post("/api/ask", { file: "a.ts", name: "f", selection: "", question: "why?", mode: "fresh", lang: "en" })).text();
+    expect(askCalls.map((c) => c.lang)).toEqual(["en"]);
+  });
+});
 
 describe("/api/report", () => {
   test("レポートにキャッシュ済みの解釈を添えて返す", async () => {
@@ -117,7 +152,7 @@ describe("/api/ask", () => {
       { type: "text", text: "です" },
       { type: "done" },
     ]);
-    expect(askCalls).toEqual([{ name: "f", selection: "+x", question: "なぜ？", mode: "session" }]);
+    expect(askCalls).toEqual([{ name: "f", selection: "+x", question: "なぜ？", mode: "session", lang: "ja" }]);
   });
 
   test("途中で失敗したら error イベントで終わる", async () => {

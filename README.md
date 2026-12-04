@@ -89,7 +89,7 @@ bun ~/review-tools/src/server.ts --repo . --cmux   # cmux 内なら隣のペイ�
 ### オプション
 
 ```sh
-bun src/server.ts [--repo <path>] [--base <ref>] [--since <days>] [--port <n>] [--cmux]
+bun src/server.ts [--repo <path>] [--base <ref>] [--since <days>] [--port <n>] [--lang en|ja] [--cmux]
 ```
 
 | オプション | 既定 | 説明 |
@@ -98,6 +98,7 @@ bun src/server.ts [--repo <path>] [--base <ref>] [--since <days>] [--port <n>] [
 | `--base` | `HEAD` | 比較の基準（例: `main` でブランチ全体をレビュー）。コミットがなければ空の状態と比べる |
 | `--since` | `7` | セッションログを遡る日数 |
 | `--port` | `0`（空きポート） | 画面のポート |
+| `--lang` | ロケールから判定 | 画面と Claude の回答の言語の初期値（`en` / `ja`）。省略時は `LC_ALL` → `LC_MESSAGES` → `LANG` のうち最初に設定されているものが `ja` で始まれば日本語、それ以外は英語。画面右上の `EN` / `JA` でも切り替えられ、選んだ言語はブラウザに保存される |
 | `--cmux` | – | `cmux browser open-split` で隣のペインに開く |
 
 画面を使わず、結果を JSON や一覧で見ることもできます。
@@ -111,7 +112,7 @@ bun src/cli.ts --repo . --summary
 1. `git diff`（未追跡ファイルを含む）の各行を、tree-sitter で求めた「その行を含む最も内側の関数」に振り分ける
 2. `~/.claude/projects/**/*.jsonl` から、そのリポジトリへの Edit / MultiEdit / Write を集める
 3. 各編集で**実際に変わった行**が関数の変更行に重なれば、その編集の直前の発言と指示を意図として紐付ける
-4. 解釈は `claude -p --model haiku` で作り、対象リポジトリの `.git/review-tools/` に差分の内容ごとにキャッシュする
+4. 解釈は `claude -p --model haiku` で作り、対象リポジトリの `.git/review-tools/` に差分の内容と言語ごとにキャッシュする
 
 `claude` を呼ぶときは、ユーザー設定（フック・プラグイン）と MCP を読み込まない。別の実行ファイルを使うときは環境変数 `REVIEW_TOOLS_CLAUDE` を設定する。
 
@@ -141,10 +142,11 @@ src/
     analyze.ts     変更行を関数に振り分け、意図を紐付け
     interpret.ts   解釈の生成とキャッシュ
     ask.ts         質問の組み立て（どのセッションをどこで再開するか）
+    prompts.ts     Claude に渡すプロンプトの文面（言語ごと）
     claude.ts      claude -p の呼び出し（一括 / ストリーミング）
   http/routes.ts HTTP API（入力の検証と応答だけ。ロジックは依存として受け取る）
-  shared/      サーバーと UI で共有する型と純粋関数
-  ui/          React（api.ts → hooks.ts → components/）
+  shared/      サーバーと UI で共有する型と純粋関数（i18n.ts に対応言語と画面の文言）
+  ui/          React（api.ts → hooks.ts → components/。i18n.tsx が表示言語を配る）
   server.ts    依存を組み立てて起動
   cli.ts       JSON / 一覧の出力
 test/          bun test（偽の claude・一時 git リポジトリ・組み立てたセッションログを使う）

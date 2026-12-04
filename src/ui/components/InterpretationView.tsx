@@ -1,17 +1,19 @@
 import type { InterpretState } from "../hooks";
+import { useMessages } from "../i18n";
 import { Markdown } from "./Markdown";
 
 export function InterpretationView({ state, onRequest }: { state: InterpretState | null; onRequest: () => void }) {
+  const m = useMessages();
   return (
     <section className="interpretation">
-      <div className="label">Claude の解釈</div>
-      {state === null && <button onClick={onRequest}>解釈を生成</button>}
-      {state?.status === "loading" && <div className="dim">生成中…</div>}
+      <div className="label">{m.interpretationLabel}</div>
+      {state === null && <button onClick={onRequest}>{m.generateInterpretation}</button>}
+      {state?.status === "loading" && <div className="dim">{m.generating}</div>}
       {state?.status === "done" && <Markdown text={state.text} />}
       {state?.status === "error" && (
         <div>
           <div className="error">{state.error}</div>
-          <button onClick={onRequest}>再試行</button>
+          <button onClick={onRequest}>{m.retry}</button>
         </div>
       )}
     </section>

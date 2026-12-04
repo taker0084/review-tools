@@ -1,5 +1,7 @@
 // サーバーと UI の間でやり取りするデータの型。ここには実装を置かない。
 
+import type { Lang } from "./i18n";
+
 export type EditTool = "Edit" | "MultiEdit" | "Write";
 
 export interface Intent {
@@ -44,7 +46,15 @@ export interface ApiFunction extends FunctionChange {
 }
 
 export interface ApiReport extends Omit<Report, "functions"> {
+  /** 添えた解釈の言語 */
+  lang: Lang;
   functions: ApiFunction[];
+}
+
+/** /api/config の応答 */
+export interface ApiConfig {
+  /** 言語の初期値（--lang かロケール） */
+  lang: Lang;
 }
 
 export const TOP_LEVEL = "(top-level)";
@@ -60,6 +70,8 @@ export interface AskRequest {
   selection: string;
   question: string;
   mode: AskMode;
+  /** 回答の言語 */
+  lang: Lang;
 }
 
 /** /api/ask の応答（1 行 1 イベントの NDJSON） */

@@ -1,10 +1,12 @@
-// 関数ごとの「この変更は何をしているか」を Claude に要約させ、差分の内容ごとにキャッシュする。
+// 関数ごとの「この変更は何をしているか」を Claude に要約させ、差分の内容と言語ごとにキャッシュする。
 // キャッシュは対象リポジトリの .git/review-tools/ に置く（コミットされない）。
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { Lang } from "../shared/i18n";
 import type { FunctionChange } from "../shared/types";
 import { claudeOnce, type ClaudeOptions } from "./claude";
+import { clipLines, ELLIPSIS, INTERPRET } from "./prompts";
 
 /** Claude を呼ぶ関数（テストでは偽物に差し替える） */
 export type ClaudeRunner = (prompt: string, opts: ClaudeOptions) => Promise<string>;
@@ -19,49 +21,44 @@ interface CacheEntry {
   createdAt: string;
 }
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "…（省略）" : s);
+/** 1 つの変更についての、言語ごとの解釈 */
+type CacheSlot = Partial<Record<Lang, CacheEntry>>;
 
-export function buildPrompt(f: FunctionChange): string {
-  const diffLines = f.diff.split("\n");
-  const diff =
-    diffLines.length > MAX_DIFF_LINES
-      ? [...diffLines.slice(0, MAX_DIFF_LINES), `…（残り ${diffLines.length - MAX_DIFF_LINES} 行省略）`].join("\n")
-      : f.diff;
+/** 英語対応より前のファイルは解釈を直下に持っていた（すべて日本語） */
+const isLegacyEntry = (v: unknown): v is CacheEntry => !!v && typeof (v as CacheEntry).text === "string";
+
+/** 読み込んだキャッシュを今の形にそろえる */
+export function normalizeCache(raw: Record<string, unknown>): Record<string, CacheSlot> {
+  return Object.fromEntries(
+    Object.entries(raw).map(([key, v]) => [key, isLegacyEntry(v) ? { ja: v } : ((v ?? {}) as CacheSlot)]),
+  );
+}
+
+export function buildPrompt(f: FunctionChange, lang: Lang): string {
+  const clip = (s: string) => (s.length > MAX_TEXT_CHARS ? s.slice(0, MAX_TEXT_CHARS) + ELLIPSIS[lang].clip : s);
+  const diff = clipLines(f.diff, MAX_DIFF_LINES, lang);
+  const L = INTERPRET[lang];
   const history = f.intents
     .slice(-MAX_INTENTS)
     .map((it, i) => {
       const said = [...it.assistantText];
       const last = said.pop();
       return [
-        `### 編集 ${i + 1}`,
-        last ? `編集の直前の Claude の発言（最も重要）: ${clip(last, MAX_TEXT_CHARS)}` : null,
-        ...said.map((t) => `それ以前の Claude の発言: ${clip(t, MAX_TEXT_CHARS)}`),
-        it.prompt ? `元になったユーザーの指示: ${clip(it.prompt, MAX_TEXT_CHARS)}` : null,
+        L.edit(i + 1),
+        last ? `${L.lastSaid}: ${clip(last)}` : null,
+        ...said.map((t) => `${L.earlierSaid}: ${clip(t)}`),
+        it.prompt ? `${L.userPrompt}: ${clip(it.prompt)}` : null,
       ]
         .filter(Boolean)
         .join("\n");
     })
     .join("\n\n");
 
-  return `あなたはコードレビューの補助です。以下は ${f.file} の \`${f.name}\` に対する変更（状態: ${f.status}）と、その変更を書いたときの Claude Code のやり取りの抜粋です。
-
-この変更を、レビューする人向けに日本語で説明してください。
-- 1 文目: この変更が何をしているか（コードの振る舞いとして）
-- 2 文目: なぜそうしたか。やり取り（特に「編集の直前の Claude の発言」）から読み取れる場合だけ書き、読み取れなければ 2 文目は書かない
-- 合計 120 字程度まで。前置き・見出し・箇条書き・やり取りそのものへの言及（「やり取りには〜」など）は不要
-
-## 差分
-\`\`\`diff
-${diff}
-\`\`\`
-
-## やり取り
-${history || "（なし: Claude Code の編集記録が見つからない変更）"}
-`;
+  return L.body(f, diff, history || L.noHistory);
 }
 
 export class Interpreter {
-  private cache: Record<string, CacheEntry> | null = null;
+  private cache: Record<string, CacheSlot> | null = null;
   private inflight = new Map<string, Promise<string>>();
   private readonly cachePath: string;
 
@@ -76,37 +73,40 @@ export class Interpreter {
   /** プロンプトを変えたら上げる（古いキャッシュを使わないため） */
   static readonly PROMPT_VERSION = 2;
 
+  /** どの変更か（言語は含めない。言語ごとの解釈はこのキーの中に持つ） */
   static keyOf(f: FunctionChange): string {
     return Bun.hash(`${Interpreter.PROMPT_VERSION}\0${f.file}\0${f.name}\0${f.diff}`).toString(16);
   }
 
-  private async load(): Promise<Record<string, CacheEntry>> {
+  private async load(): Promise<Record<string, CacheSlot>> {
     if (!this.cache) {
       const file = Bun.file(this.cachePath);
-      this.cache = (await file.exists()) ? await file.json() : {};
+      this.cache = normalizeCache((await file.exists()) ? await file.json() : {});
     }
     return this.cache!;
   }
 
-  async get(f: FunctionChange): Promise<string | null> {
-    return (await this.load())[Interpreter.keyOf(f)]?.text ?? null;
+  async get(f: FunctionChange, lang: Lang): Promise<string | null> {
+    return (await this.load())[Interpreter.keyOf(f)]?.[lang]?.text ?? null;
   }
 
-  async interpret(f: FunctionChange): Promise<string> {
+  async interpret(f: FunctionChange, lang: Lang): Promise<string> {
     const key = Interpreter.keyOf(f);
-    const cached = await this.get(f);
+    const cached = await this.get(f, lang);
     if (cached) return cached;
-    let p = this.inflight.get(key);
+    // 同じ変更でも言語が違えば別の依頼
+    const flight = `${lang}\0${key}`;
+    let p = this.inflight.get(flight);
     if (!p) {
       p = (async () => {
-        const text = await this.run(buildPrompt(f), { cwd: this.root, model: MODEL });
+        const text = await this.run(buildPrompt(f, lang), { cwd: this.root, model: MODEL });
         const cache = await this.load();
-        cache[key] = { text, createdAt: new Date().toISOString() };
+        cache[key] = { ...cache[key], [lang]: { text, createdAt: new Date().toISOString() } };
         await mkdir(join(this.cachePath, ".."), { recursive: true });
         await Bun.write(this.cachePath, JSON.stringify(cache, null, 2));
         return text;
-      })().finally(() => this.inflight.delete(key));
-      this.inflight.set(key, p);
+      })().finally(() => this.inflight.delete(flight));
+      this.inflight.set(flight, p);
     }
     return p;
   }

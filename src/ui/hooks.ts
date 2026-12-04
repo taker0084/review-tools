@@ -2,21 +2,26 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fingerprint, keyOf } from "../shared/review";
+import type { Lang } from "../shared/i18n";
 import type { ApiFunction, ApiReport, AskMode } from "../shared/types";
 import { askStream, fetchReport, requestInterpretation } from "./api";
 
 const POLL_MS = 4000;
 
-/** レポートを定期的に取り直す。中身が変わったときだけ再描画する */
-export function useReport() {
+/** レポートを定期的に取り直す。中身が変わったときだけ再描画する。言語が変わったら取り直す（添える解釈が変わるため） */
+export function useReport(lang: Lang) {
   const [report, setReport] = useState<ApiReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const last = useRef("");
+  const current = useRef(lang);
+  current.current = lang;
 
   const load = useCallback(async () => {
     try {
-      const { report, raw } = await fetchReport();
+      const { report, raw } = await fetchReport(lang);
+      // 切り替える前の言語で出した依頼の応答が後から届いたら捨てる
+      if (report.lang !== current.current) return;
       setError(null);
       setUpdatedAt(new Date());
       const body = raw.replace(/"generatedAt":"[^"]*"/, "");
@@ -25,9 +30,10 @@ export function useReport() {
         setReport(report);
       }
     } catch (e) {
+      if (lang !== current.current) return;
       setError(String(e));
     }
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     load();
@@ -59,30 +65,39 @@ export function useReviewed(root: string | undefined) {
   return { reviewed, toggle };
 }
 
+/** 解釈の状態のキー（同じ関数でも言語ごとに別） */
+const keyFor = (f: ApiFunction, lang: Lang) => `${lang}\0${fingerprint(f)}`;
+
 export type InterpretState =
   | { status: "loading" }
   | { status: "error"; error: string }
   | { status: "done"; text: string };
 
-/** 関数ごとの解釈。サーバーのキャッシュにあればそれを、なければ依頼した結果を返す */
-export function useInterpretations() {
+/** 関数ごとの解釈（言語ごとに別）。今の言語のレポートに添えられたサーバーのキャッシュがあればそれを、なければ依頼した結果（読み込み中・失敗を含む）を返す */
+export function useInterpretations(lang: Lang) {
   const [states, setStates] = useState<Map<string, InterpretState>>(new Map());
-  const set = (fp: string, st: InterpretState) => setStates((m) => new Map(m).set(fp, st));
+  const set = (key: string, st: InterpretState) => setStates((m) => new Map(m).set(key, st));
 
-  const request = useCallback(async (f: ApiFunction) => {
-    const fp = fingerprint(f);
-    set(fp, { status: "loading" });
-    try {
-      set(fp, { status: "done", text: await requestInterpretation(f) });
-    } catch (e) {
-      set(fp, { status: "error", error: String(e) });
-    }
-  }, []);
+  const request = useCallback(
+    async (f: ApiFunction) => {
+      const key = keyFor(f, lang);
+      set(key, { status: "loading" });
+      try {
+        set(key, { status: "done", text: await requestInterpretation(f, lang) });
+      } catch (e) {
+        set(key, { status: "error", error: String(e) });
+      }
+    },
+    [lang],
+  );
 
+  /** reportLang: レポートに添えられた解釈の言語。切り替えた直後は前の言語のものなので使わない */
   const stateOf = useCallback(
-    (f: ApiFunction): InterpretState | null =>
-      f.interpretation ? { status: "done", text: f.interpretation } : (states.get(fingerprint(f)) ?? null),
-    [states],
+    (f: ApiFunction, reportLang: Lang | undefined): InterpretState | null =>
+      f.interpretation && reportLang === lang
+        ? { status: "done", text: f.interpretation }
+        : (states.get(keyFor(f, lang)) ?? null),
+    [states, lang],
   );
   return { stateOf, request };
 }
@@ -101,7 +116,7 @@ export interface AskTurn {
 }
 
 /** 関数ごとの質問と回答の履歴（ページを開いている間だけ保持） */
-export function useAsk() {
+export function useAsk(lang: Lang) {
   const [threads, setThreads] = useState<Map<string, AskTurn[]>>(new Map());
   const controllers = useRef(new Map<number, AbortController>());
   const nextId = useRef(1);
@@ -121,7 +136,7 @@ export function useAsk() {
       const ctrl = new AbortController();
       controllers.current.set(id, ctrl);
       try {
-        for await (const ev of askStream({ file: f.file, name: f.name, ...req }, ctrl.signal)) {
+        for await (const ev of askStream({ file: f.file, name: f.name, ...req, lang }, ctrl.signal)) {
           if (ev.type === "text") update(key, id, (t) => ({ answer: t.answer + ev.text }));
           else if (ev.type === "tool") update(key, id, (t) => ({ tools: [...t.tools, ev.name] }));
           else if (ev.type === "error") update(key, id, () => ({ status: "error", error: ev.error }));
@@ -134,7 +149,7 @@ export function useAsk() {
         controllers.current.delete(id);
       }
     },
-    [],
+    [lang],
   );
 
   const cancel = useCallback((id: number) => controllers.current.get(id)?.abort(), []);

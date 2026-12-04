@@ -1,5 +1,7 @@
 // 差分文字列を表示用の行に変換する（UI から使う純粋関数）。
 
+import { MESSAGES, type Lang } from "./i18n";
+
 /** idx は差分の中の行の通し番号（選択に使う。折りたたんでも変わらない） */
 export type LineRow = { kind: "add" | "del" | "ctx"; idx: number; old?: number; new?: number; text: string };
 export type Row = LineRow | { kind: "hunk"; text: string } | { kind: "fold"; id: number; hidden: LineRow[] };
@@ -66,16 +68,13 @@ export function isSelected(sel: Selection | null, idx: number): boolean {
 }
 
 /** 選んだ行を diff 形式のテキストにする（Claude に渡す）。行番号の範囲も返す */
-export function selectionText(rows: Row[], sel: Selection | null): { text: string; label: string } {
+export function selectionText(rows: Row[], sel: Selection | null, lang: Lang): { text: string; label: string } {
   if (!sel) return { text: "", label: "" };
   const lines = rows.filter((r): r is LineRow => r.kind !== "hunk" && r.kind !== "fold" && isSelected(sel, r.idx));
   const sign = { add: "+", del: "-", ctx: " " } as const;
   // 新ファイル側の行番号で示す。削除行だけを選んだときは旧ファイル側
   const newNums = lines.map((r) => r.new).filter((x): x is number => x !== undefined);
   const nums = newNums.length > 0 ? newNums : lines.map((r) => r.old).filter((x): x is number => x !== undefined);
-  const prefix = newNums.length > 0 ? "" : "旧 ";
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  const label = nums.length === 0 ? "" : min === max ? `${prefix}${min} 行目` : `${prefix}${min}〜${max} 行目`;
+  const label = nums.length === 0 ? "" : MESSAGES[lang].lineRange(Math.min(...nums), Math.max(...nums), newNums.length === 0);
   return { text: lines.map((r) => sign[r.kind] + r.text).join("\n"), label };
 }
